@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ACE-Step 1.5 — Ganti Instrumen &amp; Buat Lagu (Worker V2)</title>
+<style>
+  :root { --bg:#0f1220; --card:#1a1e33; --teks:#f2f3f8; --redup:#a7adc7; --aksen:#7c9cff;
+          --hijau:#3ecf8e; --merah:#ff6b6b; --kuning:#ffd166; --garis:#2c3352; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         background:var(--bg); color:var(--teks); line-height:1.5; }
+  header { padding:16px; border-bottom:1px solid var(--garis); }
+  header h1 { font-size:20px; margin:0 0 4px; }
+  header p { margin:0; color:var(--redup); font-size:14px; }
+  main { max-width:720px; margin:0 auto; padding:16px 16px 48px; }
+  section { background:var(--card); border:1px solid var(--garis); border-radius:14px;
+            padding:16px; margin-bottom:14px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  label { display:block; font-size:13px; color:var(--redup); margin:10px 0 4px; }
+  input[type=text], input[type=number], input[type=password], input[type=url],
+  select, textarea { width:100%; padding:10px; border-radius:10px; border:1px solid var(--garis);
+    background:#10142a; color:var(--teks); font-size:15px; }
+  textarea { min-height:64px; resize:vertical; }
+  input[type=range] { width:100%; }
+  .baris { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .baris > * { flex:1 1 auto; }
+  button { padding:12px 16px; border-radius:12px; border:0; font-size:15px; font-weight:600;
+           cursor:pointer; background:var(--aksen); color:#0b1030; }
+  button.sekunder { background:#2a3050; color:var(--teks); }
+  button.bahaya { background:var(--merah); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .lebar { width:100%; }
+  #zonaDrop { border:2px dashed var(--aksen); border-radius:14px; padding:28px 16px;
+              text-align:center; color:var(--redup); cursor:pointer; }
+  #zonaDrop.aktif { background:#232a4d; color:var(--teks); }
+  .kecil { font-size:13px; color:var(--redup); }
+  .nilai { font-size:13px; color:var(--teks); font-weight:600; }
+  .status { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+  .st-IN_QUEUE { background:#3a3f66; }
+  .st-IN_PROGRESS { background:var(--kuning); color:#3a2a00; }
+  .st-COMPLETED { background:var(--hijau); color:#062b1a; }
+  .st-FAILED { background:var(--merah); color:#fff; }
+  .tugas { border:1px solid var(--garis); border-radius:10px; padding:10px; margin-top:8px; }
+  .tugas audio { width:100%; margin-top:8px; }
+  details summary { cursor:pointer; font-weight:600; padding:6px 0; }
+  .peringatan { background:#3a2f10; border:1px solid #6b5518; border-radius:10px;
+                padding:10px; font-size:13px; margin-top:10px; }
+  .error { background:#43161d; border:1px solid #7a2b34; border-radius:10px;
+           padding:10px; font-size:13px; margin-top:10px; }
+  .tab-aktif { background:var(--aksen) !important; color:#0b1030 !important; }
+  #pengaturan { font-size:13px; }
+  .logo { font-size:12px; color:var(--redup); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎵 ACE-Step 1.5 — Cover &amp; Buat Lagu (V2)</h1>
+  <p>Mode Cover: unggah lagu, ganti instrumen, melodi tetap. Mode Buat dari Teks:
+     tulis prompt gaya + lirik, lagu dibuat dari nol (LM 1.7B thinking bila tersedia).
+     Pilih mode koneksi di Pengaturan: Proxy Cloudflare Worker (rahasia di server) atau
+     Langsung ke RunPod (API key hanya tersimpan di browser ini).</p>
+</header>
+<main>
+
+<section id="modeTabs">
+  <div class="baris">
+    <button id="tabCover" class="tab-aktif">🎵 Cover / Ganti Instrumen</button>
+    <button id="tabTeks" class="sekunder">✨ Buat dari Teks</button>
+  </div>
+  <p class="kecil" id="infoMode">Mode Cover: butuh file audio sumber. Durasi hasil mengikuti audio sumber.</p>
+</section>
+
+<section id="pengaturan">
+  <h2>⚙️ Pengaturan koneksi</h2>
+  <label for="modeKoneksi">Mode koneksi</label>
+  <select id="modeKoneksi">
+    <option value="langsung" selected>Langsung ke RunPod (GitHub Pages — tanpa proxy)</option>
+    <option value="proxy">Proxy Cloudflare Worker</option>
+  </select>
+  <div id="blokLangsung">
+    <label for="endpointId">Endpoint ID RunPod</label>
+    <input type="text" id="endpointId" value="bxzld7nxbbanro" autocomplete="off">
+    <label for="apiKey">RunPod API Key (buat di RunPod → Settings → API Keys)</label>
+    <input type="password" id="apiKey" placeholder="Tempel API key RunPod di sini" autocomplete="off">
+    <label for="accessToken">ACCESS_TOKEN (token yang sama dengan env endpoint RunPod)</label>
+    <input type="password" id="accessToken" placeholder="Token buatanmu untuk worker V2" autocomplete="off">
+    <div class="peringatan">Mode Langsung: API key &amp; ACCESS_TOKEN hanya tersimpan di
+      localStorage browser ini dan hanya dikirim ke api.runpod.ai. Jangan buka halaman ini
+      di perangkat orang lain, dan jangan kirim file ini ke siapa pun setelah kunci terisi.</div>
+  </div>
+  <div id="blokProxy" style="display:none">
+    <label for="workerUrl">URL Proxy Worker (mis. https://acestep-v2-proxy.<span>…</span>.workers.dev)</label>
+    <input type="url" id="workerUrl" placeholder="https://acestep-v2-proxy.username.workers.dev" autocomplete="off">
+    <label for="uiPassword">Password UI</label>
+    <input type="password" id="uiPassword" placeholder="Password yang dibuat saat setup Worker" autocomplete="off">
+  </div>
+  <label for="tarif">Tarif GPU (USD/jam) — untuk perkiraan biaya, isi sesuai GPU endpoint</label>
+  <input type="number" id="tarif" step="0.01" min="0" value="0.58" inputmode="decimal">
+  <div class="baris" style="margin-top:10px">
+    <button id="btnSimpanPengaturan" class="sekunder">Simpan pengaturan</button>
+    <button id="btnCekKesehatan" class="sekunder">Cek koneksi</button>
+  </div>
+  <p class="kecil" id="statusKoneksi">Belum dicek. Pengaturan hanya tersimpan di browser ini.</p>
+</section>
+
+<section id="secAudio">
+  <h2>1. Audio sumber</h2>
+  <div id="zonaDrop" tabindex="0">Seret &amp; letakkan file audio di sini,<br>atau ketuk untuk memilih file (MP3/WAV/FLAC, maks ±10 MB)</div>
+  <input type="file" id="inputFile" accept="audio/*" hidden>
+  <p class="kecil" id="infoFile">Belum ada file.</p>
+  <audio id="pratinjauAsli" controls style="width:100%; display:none"></audio>
+  <label for="mulai">Potong — mulai (detik): <span class="nilai" id="nilaiMulai">0</span></label>
+  <input type="range" id="mulai" min="0" max="0" step="0.5" value="0">
+  <label for="durasiPotong">Potong — durasi (detik): <span class="nilai" id="nilaiDurasi">0</span></label>
+  <input type="range" id="durasiPotong" min="1" max="0" step="0.5" value="0">
+  <p class="kecil">Potongan di-render stereo 48 kHz dengan resampling bawaan browser
+     (OfflineAudioContext) — bukan mono, bukan nearest-neighbor. Durasi output cover
+     mengikuti durasi audio sumber. Bila tanpa potongan, file asli dikirim apa adanya.</p>
+  <div class="baris">
+    <button id="btnPratinjauPotong" class="sekunder">▶ Pratinjau potongan</button>
+  </div>
+  <audio id="pratinjauPotong" controls style="width:100%; display:none; margin-top:8px"></audio>
+</section>
+
+<section id="secGaya">
+  <h2>2. Gaya &amp; instrumen baru</h2>
+  <label for="presetInstrumen">Preset instrumen</label>
+  <select id="presetInstrumen">
+    <option value="solo grand piano, warm, no drums, no vocals, 80 bpm">🎹 Piano Solo</option>
+    <option value="full orchestra, strings and brass, cinematic, no drums, no vocals">🎻 Orkestra</option>
+    <option value="acoustic guitar fingerpicking, warm, intimate, no drums, no vocals">🎸 Akustik</option>
+    <option value="electronic dance music, synth lead, four-on-the-floor beat, energetic">🎛️ EDM</option>
+    <option value="dangdut, kendang, suling, upbeat Indonesian dangdut groove">🥁 Dangdut</option>
+    <option value="smooth jazz, saxophone lead, brushed drums, walking bass">🎷 Jazz</option>
+    <option value="lo-fi hip hop, mellow piano, vinyl crackle, relaxed">📻 Lo-Fi</option>
+    <option value="pop, catchy melody, clean production, upbeat">🎤 Pop</option>
+    <option value="rock, electric guitar riff, driving drums, powerful">🎸 Rock</option>
+    <option value="gamelan, bonang, gong, traditional Javanese, meditative">🔔 Gamelan</option>
+  </select>
+  <label for="prompt">Prompt gaya (bisa diedit)</label>
+  <textarea id="prompt">solo grand piano, warm, no drums, no vocals, 80 bpm</textarea>
+  <div class="baris">
+    <div>
+      <label for="vokal">Vokal</label>
+      <select id="vokal">
+        <option value="instrumental" selected>Instrumental (tanpa vokal)</option>
+        <option value="id">Vokal Bahasa Indonesia</option>
+        <option value="en">Vokal Bahasa Inggris</option>
+      </select>
+    </div>
+    <div>
+      <label for="bahasaVokal">Bahasa vokal (untuk lirik)</label>
+      <select id="bahasaVokal">
+        <option value="id" selected>Indonesia (id)</option>
+        <option value="en">Inggris (en)</option>
+        <option value="unknown">Otomatis</option>
+      </select>
+    </div>
+  </div>
+  <label for="lirik">Lirik</label>
+  <textarea id="lirik">[Instrumental]</textarea>
+  <p class="kecil">Mode vokal butuh lirik di atas. Bila “Instrumental”, lirik dibiarkan <code>[Instrumental]</code>.</p>
+</section>
+
+<section id="secCover">
+  <h2>3. Kekuatan cover &amp; pengaturan</h2>
+  <label for="strength">Strength — kemiripan dengan asli: <span class="nilai" id="nilaiStrength">0.35</span></label>
+  <input type="range" id="strength" min="0" max="1" step="0.05" value="0.35">
+  <p class="kecil">Rendah = lebih bebas (instrumen baru dominan). Tinggi = makin mirip asli.
+     Praktis: 0.3–0.5 untuk ganti instrumen. ≥0.7 suara asli bisa menumpuk dengan instrumen baru.</p>
+  <label for="guidance">Guidance: <span class="nilai" id="nilaiGuidance">7</span></label>
+  <input type="range" id="guidance" min="0" max="15" step="0.5" value="7">
+  <label for="steps">Steps: <span class="nilai" id="nilaiSteps">50</span></label>
+  <input type="range" id="steps" min="8" max="100" step="1" value="50">
+  <div class="baris">
+    <div>
+      <label for="seed">Seed</label>
+      <input type="number" id="seed" value="42" inputmode="numeric">
+    </div>
+    <div style="flex:0 0 auto; align-self:flex-end">
+      <button id="btnAcakSeed" class="sekunder">🎲 Acak</button>
+    </div>
+    <div>
+      <label for="jumlahBatch">Jumlah variasi (batch, maks 10)</label>
+      <input type="number" id="jumlahBatch" min="1" max="10" value="1" inputmode="numeric">
+    </div>
+  </div>
+  <details>
+    <summary>Pengaturan lanjutan</summary>
+    <label for="shift">Shift: <span class="nilai" id="nilaiShift">3.0</span></label>
+    <input type="range" id="shift" min="1" max="5" step="0.1" value="3">
+    <label for="coverNoise">Cover noise: <span class="nilai" id="nilaiCoverNoise">0.20</span></label>
+    <input type="range" id="coverNoise" min="0" max="1" step="0.05" value="0.2">
+    <p class="kecil">Cover noise 0 = noise murni, 1 = paling mirip sumber (terverifikasi di kode upstream).</p>
+    <div class="baris">
+      <div>
+        <label for="sampler">Sampler</label>
+        <select id="sampler"><option value="euler" selected>Euler</option><option value="heun">Heun</option></select>
+      </div>
+      <div>
+        <label for="metode">Metode</label>
+        <select id="metode"><option value="ode" selected>ODE</option><option value="sde">SDE</option></select>
+      </div>
+    </div>
+    <div class="baris">
+      <div><label for="bpm">BPM (kosong = otomatis)</label><input type="number" id="bpm" min="30" max="300" placeholder="otomatis"></div>
+      <div><label for="keyscale">Key (kosong = otomatis)</label><input type="text" id="keyscale" placeholder="mis. C Major"></div>
+    </div>
+    <label for="formatOut">Format hasil</label>
+    <select id="formatOut"><option value="mp3" selected>MP3</option><option value="wav">WAV</option><option value="flac">FLAC</option></select>
+  </details>
+  <div class="baris" style="margin-top:14px">
+    <button id="btnGenerate" class="lebar">✨ Buat Cover</button>
+    <button id="btnBatal" class="bahaya" disabled>Batal</button>
+  </div>
+  <p class="kecil" id="infoBiaya">Perkiraan biaya per job: isi tarif GPU di pengaturan, lalu buat cover.</p>
+  <div id="pesanError" class="error" style="display:none"></div>
+</section>
+
+<section id="secTeks" style="display:none">
+  <h2>Buat lagu dari teks</h2>
+  <p class="kecil">Tidak perlu audio sumber. Tulis gaya musik + lirik, lagu dibuat dari nol.
+     Durasi 10–600 detik. Dengan thinking aktif, LM 1.7B ikut merancang lagu (bila
+     ter-bake di image; bila tidak, otomatis dipakai mode DiT saja).</p>
+  <label for="presetTeks">Preset gaya</label>
+  <select id="presetTeks">
+    <option value="acoustic guitar fingerpicking, warm morning coffee, relaxing, gentle, 72 bpm">☕ Akustik Pagi (kopi, santai)</option>
+    <option value="relaxing acoustic pop, soft vocals, warm, mellow, 80 bpm">🎸 Akustik Pop Santai</option>
+    <option value="solo grand piano, warm, cinematic, no drums, no vocals">🎹 Piano Solo</option>
+    <option value="lo-fi hip hop, mellow piano, vinyl crackle, relaxed, 75 bpm">📻 Lo-Fi</option>
+    <option value="dangdut, kendang, suling, upbeat Indonesian dangdut groove">🥁 Dangdut</option>
+    <option value="electronic dance music, synth lead, four-on-the-floor beat, energetic, 128 bpm">🎛️ EDM</option>
+    <option value="smooth jazz, saxophone lead, brushed drums, walking bass">🎷 Jazz</option>
+    <option value="pop, catchy melody, clean production, upbeat, 100 bpm">🎤 Pop</option>
+  </select>
+  <label for="promptTeks">Prompt gaya (bisa diedit)</label>
+  <textarea id="promptTeks">acoustic guitar fingerpicking, warm morning coffee, relaxing, gentle, 72 bpm</textarea>
+  <div class="baris">
+    <div>
+      <label for="vokalTeks">Vokal</label>
+      <select id="vokalTeks">
+        <option value="instrumental" selected>Instrumental (tanpa vokal)</option>
+        <option value="id">Vokal Bahasa Indonesia</option>
+        <option value="en">Vokal Bahasa Inggris</option>
+      </select>
+    </div>
+    <div>
+      <label for="bahasaVokalTeks">Bahasa vokal (untuk lirik)</label>
+      <select id="bahasaVokalTeks">
+        <option value="id" selected>Indonesia (id)</option>
+        <option value="en">Inggris (en)</option>
+        <option value="unknown">Otomatis</option>
+      </select>
+    </div>
+  </div>
+  <label for="lirikTeks">Lirik</label>
+  <textarea id="lirikTeks">[Instrumental]</textarea>
+  <p class="kecil">Mode vokal butuh lirik di atas. Bila “Instrumental”, lirik dibiarkan <code>[Instrumental]</code>.</p>
+  <label for="durasiTeks">Durasi lagu (detik): <span class="nilai" id="nilaiDurasiTeks">120</span></label>
+  <input type="range" id="durasiTeks" min="10" max="600" step="10" value="120">
+  <p class="kecil">Dengan thinking (LM) aktif, durasi di atas 480 detik akan diberi peringatan
+     (batas upstream dengan LM di GPU 16–24 GB = 480 detik).</p>
+  <label for="guidanceTeks">Guidance: <span class="nilai" id="nilaiGuidanceTeks">7</span></label>
+  <input type="range" id="guidanceTeks" min="0" max="15" step="0.5" value="7">
+  <label for="stepsTeks">Steps: <span class="nilai" id="nilaiStepsTeks">50</span></label>
+  <input type="range" id="stepsTeks" min="8" max="100" step="1" value="50">
+  <div class="baris">
+    <div>
+      <label for="seedTeks">Seed</label>
+      <input type="number" id="seedTeks" value="42" inputmode="numeric">
+    </div>
+    <div style="flex:0 0 auto; align-self:flex-end">
+      <button id="btnAcakSeedTeks" class="sekunder">🎲 Acak</button>
+    </div>
+    <div>
+      <label for="jumlahBatchTeks">Jumlah variasi (batch, maks 10)</label>
+      <input type="number" id="jumlahBatchTeks" min="1" max="10" value="1" inputmode="numeric">
+    </div>
+  </div>
+  <details>
+    <summary>Pengaturan lanjutan</summary>
+    <label><input type="checkbox" id="thinkingTeks" checked> Thinking (LM 1.7B) — LM merancang
+      metadata &amp; kode audio sebelum DiT. Lebih lama, hasil lebih kaya. Bila LM tidak ada di
+      image, otomatis dipakai mode DiT saja.</label>
+    <label for="shiftTeks">Shift: <span class="nilai" id="nilaiShiftTeks">3.0</span></label>
+    <input type="range" id="shiftTeks" min="1" max="5" step="0.1" value="3">
+    <div class="baris">
+      <div>
+        <label for="samplerTeks">Sampler</label>
+        <select id="samplerTeks"><option value="euler" selected>Euler</option><option value="heun">Heun</option></select>
+      </div>
+      <div>
+        <label for="metodeTeks">Metode</label>
+        <select id="metodeTeks"><option value="ode" selected>ODE</option><option value="sde">SDE</option></select>
+      </div>
+    </div>
+    <div class="baris">
+      <div><label for="bpmTeks">BPM (kosong = otomatis)</label><input type="number" id="bpmTeks" min="30" max="300" placeholder="otomatis"></div>
+      <div><label for="keyscaleTeks">Key (kosong = otomatis)</label><input type="text" id="keyscaleTeks" placeholder="mis. C Major"></div>
+    </div>
+    <label for="formatTeks">Format hasil</label>
+    <select id="formatTeks"><option value="mp3" selected>MP3</option><option value="wav">WAV</option><option value="flac">FLAC</option></select>
+    <label for="lmNegatif">LM negative prompt (hanya bila thinking aktif)</label>
+    <input type="text" id="lmNegatif" value="NO USER INPUT">
+  </details>
+  <div class="baris" style="margin-top:14px">
+    <button id="btnGenerateTeks" class="lebar">✨ Buat Lagu</button>
+    <button id="btnBatalTeks" class="bahaya" disabled>Batal</button>
+  </div>
+  <p class="kecil" id="infoBiayaTeks">Perkiraan biaya per job: isi tarif GPU di pengaturan, lalu buat lagu. Text2music
+     lebih lama dari cover (tahap LM + 50 langkah DiT).</p>
+  <div id="pesanErrorTeks" class="error" style="display:none"></div>
+</section>
+
+<section>
+  <h2>4. Antrean &amp; hasil</h2>
+  <p class="kecil">Worker hanya menjalankan 1 job dalam satu waktu, jadi batch dikirim berurutan.
+     Riwayat audio hanya tersimpan selama halaman ini terbuka; unduh hasil yang mau disimpan.</p>
+  <div id="daftarTugas"></div>
+</section>
+
+<section>
+  <h2>5. Riwayat</h2>
+  <div id="riwayat"></div>
+  <div class="baris" style="margin-top:8px">
+    <button id="btnHapusRiwayat" class="sekunder">Hapus riwayat</button>
+  </div>
+</section>
+
+<p class="logo">ACE-Step 1.5 Worker V2 · handler 2.1.1 · model default acestep-v15-sft ·
+   Durasi cover mengikuti audio sumber · Text2music: durasi 10–600 dtk, thinking LM 1.7B bila ter-bake ·
+   Negative prompt belum didukung DiT 1.5 · Mode Langsung: kunci hanya di browser ini.</p>
+</main>
+
+<script>
+"use strict";
+/* UI V2 — dua mode koneksi:
+   (a) "langsung": browser memanggil api.runpod.ai langsung. API key & ACCESS_TOKEN
+       hanya tersimpan di localStorage browser ini, tidak pernah ada di file ini.
+   (b) "proxy": memanggil proxy Cloudflare Worker; rahasia tersimpan di Worker. */
+const $ = id => document.getElementById(id);
+const state = {
+  fileAsli: null,        // File
+  bufferAudio: null,     // AudioBuffer hasil decode (stereo)
+  durasiAsli: 0,
+  antrean: [],           // {id, label, status, jobId, audioUrl, blob, biaya, error}
+  membatalkan: false,
+  jobAktif: null,
+  riwayat: JSON.parse(localStorage.getItem("acestep_v2_riwayat") || "[]"),
+};
+
+function modeKoneksi() { return $("modeKoneksi").value || "langsung"; }
+function perbaruiBlokMode() {
+  const langsung = modeKoneksi() === "langsung";
+  $("blokLangsung").style.display = langsung ? "" : "none";
+  $("blokProxy").style.display = langsung ? "none" : "";
+}
+function simpanPengaturan() {
+  localStorage.setItem("acestep_v2_mode", modeKoneksi());
+  localStorage.setItem("acestep_v2_endpoint_id", $("endpointId").value.trim());
+  localStorage.setItem("acestep_v2_apikey", $("apiKey").value);
+  localStorage.setItem("acestep_v2_token", $("accessToken").value);
+  localStorage.setItem("acestep_v2_worker_url", $("workerUrl").value.trim());
+  localStorage.setItem("acestep_v2_tarif", $("tarif").value);
+  sessionStorage.setItem("acestep_v2_password", $("uiPassword").value);
+}
+function muatPengaturan() {
+  $("modeKoneksi").value = localStorage.getItem("acestep_v2_mode") || "langsung";
+  $("endpointId").value = localStorage.getItem("acestep_v2_endpoint_id") || "bxzld7nxbbanro";
+  $("apiKey").value = localStorage.getItem("acestep_v2_apikey") || "";
+  $("accessToken").value = localStorage.getItem("acestep_v2_token") || "";
+  $("workerUrl").value = localStorage.getItem("acestep_v2_worker_url") || "";
+  $("tarif").value = localStorage.getItem("acestep_v2_tarif") || "0.58";
+  $("uiPassword").value = sessionStorage.getItem("acestep_v2_password") || "";
+  perbaruiBlokMode();
+}
+function workerUrl() { return $("workerUrl").value.trim().replace(/\/+$/, ""); }
+function tampilError(pesan) {
+  const el = $("pesanError");
+  el.style.display = pesan ? "block" : "none";
+  el.textContent = pesan || "";
+}
+function perkiraanBiaya(detikGpu) {
+  const tarif = parseFloat($("tarif").value) || 0;
+  return tarif * detikGpu / 3600;
+}
+function formatBiaya(usd) { return "$" + usd.toFixed(4); }
+function formatDetik(d) { return d >= 60 ? (d / 60).toFixed(1) + " mnt" : Math.round(d) + " dtk"; }
+
+/* ---------- file & potong (stereo, resampling browser) ---------- */
+async function setFile(file) {
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) {
+    tampilError("File lebih dari 10 MB. Potong lebih pendek atau kompres ke MP3 dulu.");
+    return;
+  }
+  tampilError("");
+  state.fileAsli = file;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    const buf = await file.arrayBuffer();
+    state.bufferAudio = await ctx.decodeAudioData(buf);
+    state.durasiAsli = state.bufferAudio.duration;
+    $("infoFile").textContent = file.name + " — " + formatDetik(state.durasiAsli) +
+      " · " + state.bufferAudio.numberOfChannels + " kanal · " + state.bufferAudio.sampleRate + " Hz";
+    $("pratinjauAsli").src = URL.createObjectURL(file);
+    $("pratinjauAsli").style.display = "block";
+    $("mulai").max = Math.max(0, Math.floor(state.durasiAsli - 1));
+    $("mulai").value = 0;
+    $("durasiPotong").max = Math.ceil(state.durasiAsli);
+    $("durasiPotong").value = Math.min(30, Math.ceil(state.durasiAsli));
+    perbaruiLabelPotong();
+  } catch (e) {
+    tampilError("File audio tidak bisa dibaca browser: " + e.message);
+  } finally { ctx.close(); }
+}
+function perbaruiLabelPotong() {
+  $("nilaiMulai").textContent = $("mulai").value;
+  $("nilaiDurasi").textContent = $("durasiPotong").value;
+}
+async function renderPotongan() {
+  // OfflineAudioContext stereo 48 kHz — resampling dilakukan browser, bukan nearest-neighbor.
+  const mulai = parseFloat($("mulai").value) || 0;
+  const dur = Math.min(parseFloat($("durasiPotong").value) || state.durasiAsli,
+                       state.durasiAsli - mulai);
+  const sr = 48000;
+  const off = new OfflineAudioContext(2, Math.ceil(dur * sr), sr);
+  const src = off.createBufferSource();
+  src.buffer = state.bufferAudio;
+  src.connect(off.destination);
+  src.start(0, mulai, dur);
+  return await off.startRendering();
+}
+function wavDariBuffer(buf) {
+  // Encode AudioBuffer stereo -> WAV PCM 16-bit 48 kHz (murni JS).
+  const nCh = 2, sr = buf.sampleRate, n = buf.length;
+  const data = new DataView(new ArrayBuffer(44 + n * nCh * 2));
+  const tulisStr = (o, s) => { for (let i = 0; i < s.length; i++) data.setUint8(o + i, s.charCodeAt(i)); };
+  tulisStr(0, "RIFF"); data.setUint32(4, 36 + n * nCh * 2, true); tulisStr(8, "WAVE");
+  tulisStr(12, "fmt "); data.setUint32(16, 16, true); data.setUint16(20, 1, true);
+  data.setUint16(22, nCh, true); data.setUint32(24, sr, true);
+  data.setUint32(28, sr * nCh * 2, true); data.setUint16(32, nCh * 2, true);
+  data.setUint16(34, 16, true); tulisStr(36, "data"); data.setUint32(40, n * nCh * 2, true);
+  let o = 44;
+  const k0 = buf.getChannelData(0), k1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : k0;
+  for (let i = 0; i < n; i++) {
+    data.setInt16(o, Math.max(-1, Math.min(1, k0[i])) * 32767, true); o += 2;
+    data.setInt16(o, Math.max(-1, Math.min(1, k1[i])) * 32767, true); o += 2;
+  }
+  return new Blob([data.buffer], { type: "audio/wav" });
+}
+async function siapkanAudioKirim() {
+  const mulai = parseFloat($("mulai").value) || 0;
+  const dur = parseFloat($("durasiPotong").value) || state.durasiAsli;
+  const potongPenuh = mulai === 0 && dur >= state.durasiAsli - 0.6;
+  if (potongPenuh) return { blob: state.fileAsli, durasi: state.durasiAsli };
+  const hasil = await renderPotongan();
+  return { blob: wavDariBuffer(hasil), durasi: hasil.duration };
+}
+function blobKeBase64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(",")[1]);
+    r.onerror = rej; r.readAsDataURL(blob);
+  });
+}
+
+/* ---------- panggil backend (proxy Worker ATAU langsung RunPod) ---------- */
+async function panggilWorker(path, method, body) {
+  if (modeKoneksi() === "langsung") return panggilRunPodLangsung(path, method, body);
+  const url = workerUrl();
+  if (!url) throw new Error("Isi dulu URL Proxy Worker di Pengaturan.");
+  const password = $("uiPassword").value;
+  if (!password) throw new Error("Isi dulu Password UI di Pengaturan.");
+  const resp = await fetch(url + path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-UI-Password": password },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const teks = await resp.text();
+  let data = {};
+  try { data = JSON.parse(teks); } catch (e) { data = { error: teks.slice(0, 300) }; }
+  if (!resp.ok) throw new Error(data.error || ("Proxy error HTTP " + resp.status));
+  return data;
+}
+async function panggilRunPodLangsung(path, method, body) {
+  const endpointId = $("endpointId").value.trim();
+  const apiKey = $("apiKey").value;
+  const token = $("accessToken").value;
+  if (!endpointId) throw new Error("Isi dulu Endpoint ID di Pengaturan.");
+  if (!apiKey) throw new Error("Isi dulu RunPod API Key di Pengaturan.");
+  if (path === "/run" && !token) throw new Error("Isi dulu ACCESS_TOKEN di Pengaturan.");
+  const kirim = body ? JSON.parse(JSON.stringify(body)) : undefined;
+  if (kirim && kirim.input) kirim.input.access_token = token; // disuntik di browser ini saja
+  let resp;
+  try {
+    resp = await fetch("https://api.runpod.ai/v2/" + endpointId + path, {
+      method,
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + apiKey },
+      body: kirim ? JSON.stringify(kirim) : undefined,
+    });
+  } catch (e) {
+    throw new Error("Tidak bisa menghubungi api.runpod.ai (jaringan / CORS diblokir browser): " + e.message);
+  }
+  const teks = await resp.text();
+  let data = {};
+  try { data = JSON.parse(teks); } catch (e) { data = { error: teks.slice(0, 300) }; }
+  if (!resp.ok) throw new Error(data.error || ("RunPod error HTTP " + resp.status));
+  return data;
+}
+async function cekKesehatan() {
+  if (modeKoneksi() === "langsung") {
+    // GET /health endpoint RunPod: mengembalikan jumlah worker & status antrean.
+    const h = await panggilRunPodLangsung("/health", "GET");
+    return { ok: true, mode: "langsung", endpoint: $("endpointId").value.trim(), health: h };
+  }
+  return await panggilWorker("/health", "GET");
+}
+async function pollingStatus(jobId, tugas) {
+  while (!state.membatalkan) {
+    await new Promise(r => setTimeout(r, 5000));
+    const s = await panggilWorker("/status/" + encodeURIComponent(jobId), "GET");
+    const st = s.status || "IN_PROGRESS";
+    tugas.status = st;
+    renderTugas();
+    if (st === "COMPLETED") return s.output || {};
+    if (st === "FAILED") throw new Error((s.output && s.output.error) || "Job gagal di worker.");
+  }
+  throw new Error("Dibatalkan pengguna.");
+}
+
+/* ---------- antrean / generate ---------- */
+function renderTugas() {
+  $("daftarTugas").innerHTML = state.antrean.map((t, i) => {
+    const audio = t.blobUrl ? `<audio controls src="${t.blobUrl}"></audio>
+      <div class="baris" style="margin-top:8px">
+        <a href="${t.blobUrl}" download="${t.namaFile}"><button class="sekunder">⬇ Unduh</button></a>
+        <button class="sekunder" data-cover-ulang="${i}">🔁 Cover ulang dari hasil ini</button>
+      </div>` : "";
+    const err = t.error ? `<div class="error">${t.error}</div>` : "";
+    const biaya = t.biaya != null ? `<div class="kecil">Biaya aktual: ${formatBiaya(t.biaya)} (tarif $${$("tarif").value}/jam)</div>` : "";
+    return `<div class="tugas"><b>${t.label}</b>
+      <span class="status st-${t.status}">${t.status}</span>
+      <div class="kecil">Perkiraan: ${formatBiaya(t.perkiraan)} · ${t.durasi ? formatDetik(t.durasi) + " audio" : ""}</div>
+      ${biaya}${err}${audio}</div>`;
+  }).join("") || '<p class="kecil">Belum ada job.</p>';
+  document.querySelectorAll("[data-cover-ulang]").forEach(b => {
+    b.onclick = () => coverUlang(parseInt(b.dataset.coverUlang, 10));
+  });
+}
+function renderRiwayat() {
+  $("riwayat").innerHTML = state.riwayat.map(r =>
+    `<div class="tugas"><b>${r.label}</b><div class="kecil">${r.tanggal} · seed ${r.seed} ·
+     ${formatDetik(r.durasi)} · ${r.prompt}</div></div>`).join("") || '<p class="kecil">Belum ada riwayat.</p>';
+}
+async function coverUlang(idx) {
+  const t = state.antrean[idx];
+  if (!t || !t.blob) return;
+  const file = new File([t.blob], t.namaFile, { type: t.blob.type || "audio/mpeg" });
+  await setFile(file);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  tampilError("");
+  $("infoFile").textContent += " — hasil sebelumnya dipakai sebagai sumber baru (cover ulang).";
+}
+async function jalankanAntrean() {
+  $("btnGenerate").disabled = true; $("btnBatal").disabled = false;
+  state.membatalkan = false;
+  try {
+    const { blob, durasi } = await siapkanAudioKirim();
+    if (blob.size > 10 * 1024 * 1024) {
+      throw new Error("Audio yang dikirim lebih dari 10 MB (batas /run). Potong lebih pendek atau pakai MP3.");
+    }
+    const b64 = await blobKeBase64(blob);
+    const jumlah = Math.min(10, Math.max(1, parseInt($("jumlahBatch").value) || 1));
+    const seedAwal = parseInt($("seed").value);
+    const seedAcak = isNaN(seedAwal);
+    for (let i = 0; i < jumlah; i++) {
+      if (state.membatalkan) break;
+      const seed = seedAcak ? Math.floor(Math.random() * 100000) : seedAwal + i;
+      const label = "Variasi " + (i + 1) + "/" + jumlah + " — seed " + seed;
+      const detikGpuPerkiraan = 30 + durasi * 2; // cold start + inferensi, perkiraan kasar
+      const tugas = { label, status: "IN_QUEUE", perkiraan: perkiraanBiaya(detikGpuPerkiraan),
+                      durasi, biaya: null, error: null, blobUrl: null, blob: null, namaFile: "" };
+      state.antrean.unshift(tugas); renderTugas();
+      try {
+        const input = {
+          ref_audio_base64: b64,
+          prompt: $("prompt").value.trim(),
+          lyrics: $("vokal").value === "instrumental" ? "[Instrumental]" : $("lirik").value.trim(),
+          preset: "ganti_instrumen",
+          ref_audio_strength: parseFloat($("strength").value),
+          guidance_scale: parseFloat($("guidance").value),
+          infer_step: parseInt($("steps").value),
+          seed, batch_size: 1,
+          audio_duration: Math.round(durasi),
+          output_format: $("formatOut").value,
+          return_type: "base64",
+          advanced: {
+            shift: parseFloat($("shift").value),
+            cover_noise_strength: parseFloat($("coverNoise").value),
+            vocal_language: $("bahasaVokal").value,
+            infer_method: $("metode").value,
+            sampler_mode: $("sampler").value,
+            bpm: $("bpm").value ? parseInt($("bpm").value) : null,
+            keyscale: $("keyscale").value.trim(),
+            timesignature: "",
+          },
+        };
+        const t0 = Date.now();
+        const mulai = await panggilWorker("/run", "POST", { input });
+        const jobId = mulai.id;
+        if (!jobId) throw new Error("Backend tidak mengembalikan job ID.");
+        tugas.jobId = jobId; tugas.status = "IN_PROGRESS"; renderTugas();
+        const out = await pollingStatus(jobId, tugas);
+        if (out.error) throw new Error(out.error);
+        const detikAktif = (out.timings && out.timings.total) || ((Date.now() - t0) / 1000);
+        tugas.biaya = perkiraanBiaya(detikAktif);
+        tugas.status = "COMPLETED";
+        const b64out = out.audio_base64;
+        const fmt = out.format || $("formatOut").value;
+        const mime = { mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac" }[fmt] || "audio/mpeg";
+        if (b64out) {
+          const bin = atob(b64out);
+          const bytes = new Uint8Array(bin.length);
+          for (let i2 = 0; i2 < bin.length; i2++) bytes[i2] = bin.charCodeAt(i2);
+          tugas.blob = new Blob([bytes], { type: mime });
+          tugas.blobUrl = URL.createObjectURL(tugas.blob);
+          tugas.namaFile = "cover-" + seed + "." + fmt;
+        } else if (out.audio_url) {
+          tugas.blobUrl = out.audio_url; tugas.namaFile = "cover-" + seed + "." + fmt;
+        }
+        state.riwayat.unshift({ label, tanggal: new Date().toLocaleString("id-ID"),
+          seed, durasi, prompt: input.prompt.slice(0, 80) });
+        state.riwayat = state.riwayat.slice(0, 20);
+        localStorage.setItem("acestep_v2_riwayat", JSON.stringify(state.riwayat));
+        renderRiwayat();
+      } catch (e) {
+        tugas.status = "FAILED";
+        tugas.error = e.message || String(e);
+        if (state.membatalkan) break;
+      }
+      renderTugas();
+    }
+  } catch (e) {
+    tampilError(e.message || String(e));
+  } finally {
+    $("btnGenerate").disabled = false; $("btnBatal").disabled = true;
+    renderTugas();
+  }
+}
+
+/* ---------- mode teks (text2music) ---------- */
+let modeAktif = "cover";
+function setMode(mode) {
+  modeAktif = mode;
+  const cover = mode === "cover";
+  $("secAudio").style.display = cover ? "" : "none";
+  $("secGaya").style.display = cover ? "" : "none";
+  $("secCover").style.display = cover ? "" : "none";
+  $("secTeks").style.display = cover ? "none" : "";
+  $("tabCover").classList.toggle("tab-aktif", cover);
+  $("tabCover").classList.toggle("sekunder", !cover);
+  $("tabTeks").classList.toggle("tab-aktif", !cover);
+  $("tabTeks").classList.toggle("sekunder", cover);
+  $("infoMode").textContent = cover
+    ? "Mode Cover: butuh file audio sumber. Durasi hasil mengikuti audio sumber."
+    : "Mode Buat dari Teks: tanpa audio sumber. Durasi 10–600 detik; thinking (LM) bila tersedia.";
+}
+function tampilErrorTeks(pesan) {
+  const el = $("pesanErrorTeks");
+  el.style.display = pesan ? "block" : "none";
+  el.textContent = pesan || "";
+}
+async function jalankanAntreanTeks() {
+  $("btnGenerateTeks").disabled = true; $("btnBatalTeks").disabled = false;
+  state.membatalkan = false;
+  try {
+    const durasi = parseInt($("durasiTeks").value) || 120;
+    const jumlah = Math.min(10, Math.max(1, parseInt($("jumlahBatchTeks").value) || 1));
+    const seedAwal = parseInt($("seedTeks").value);
+    const seedAcak = isNaN(seedAwal);
+    for (let i = 0; i < jumlah; i++) {
+      if (state.membatalkan) break;
+      const seed = seedAcak ? Math.floor(Math.random() * 100000) : seedAwal + i;
+      const label = "Lagu " + (i + 1) + "/" + jumlah + " — seed " + seed + " (" + durasi + " dtk)";
+      const detikGpuPerkiraan = 60 + durasi * 3; // tahap LM + 50 langkah DiT, perkiraan kasar
+      const tugas = { label, status: "IN_QUEUE", perkiraan: perkiraanBiaya(detikGpuPerkiraan),
+                      durasi, biaya: null, error: null, blobUrl: null, blob: null, namaFile: "" };
+      state.antrean.unshift(tugas); renderTugas();
+      try {
+        const input = {
+          task_type: "text2music",
+          prompt: $("promptTeks").value.trim(),
+          lyrics: $("vokalTeks").value === "instrumental" ? "[Instrumental]" : $("lirikTeks").value.trim(),
+          preset: "buat_lagu",
+          guidance_scale: parseFloat($("guidanceTeks").value),
+          infer_step: parseInt($("stepsTeks").value),
+          seed, batch_size: 1,
+          audio_duration: durasi,
+          output_format: $("formatTeks").value,
+          return_type: "base64",
+          advanced: {
+            shift: parseFloat($("shiftTeks").value),
+            thinking: $("thinkingTeks").checked,
+            vocal_language: $("bahasaVokalTeks").value,
+            infer_method: $("metodeTeks").value,
+            sampler_mode: $("samplerTeks").value,
+            bpm: $("bpmTeks").value ? parseInt($("bpmTeks").value) : null,
+            keyscale: $("keyscaleTeks").value.trim(),
+            timesignature: "",
+            lm_negative_prompt: $("lmNegatif").value.trim() || "NO USER INPUT",
+          },
+        };
+        const t0 = Date.now();
+        const mulai = await panggilWorker("/run", "POST", { input });
+        const jobId = mulai.id;
+        if (!jobId) throw new Error("Backend tidak mengembalikan job ID.");
+        tugas.jobId = jobId; tugas.status = "IN_PROGRESS"; renderTugas();
+        const out = await pollingStatus(jobId, tugas);
+        if (out.error) throw new Error(out.error);
+        const detikAktif = (out.timings && out.timings.total) || ((Date.now() - t0) / 1000);
+        tugas.biaya = perkiraanBiaya(detikAktif);
+        tugas.status = "COMPLETED";
+        const b64out = out.audio_base64;
+        const fmt = out.format || $("formatTeks").value;
+        const mime = { mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac" }[fmt] || "audio/mpeg";
+        if (b64out) {
+          const bin = atob(b64out);
+          const bytes = new Uint8Array(bin.length);
+          for (let i2 = 0; i2 < bin.length; i2++) bytes[i2] = bin.charCodeAt(i2);
+          tugas.blob = new Blob([bytes], { type: mime });
+          tugas.blobUrl = URL.createObjectURL(tugas.blob);
+          tugas.namaFile = "lagu-" + seed + "." + fmt;
+        } else if (out.audio_url) {
+          tugas.blobUrl = out.audio_url; tugas.namaFile = "lagu-" + seed + "." + fmt;
+        }
+        state.riwayat.unshift({ label, tanggal: new Date().toLocaleString("id-ID"),
+          seed, durasi, prompt: input.prompt.slice(0, 80) });
+        state.riwayat = state.riwayat.slice(0, 20);
+        localStorage.setItem("acestep_v2_riwayat", JSON.stringify(state.riwayat));
+        renderRiwayat();
+      } catch (e) {
+        tugas.status = "FAILED";
+        tugas.error = e.message || String(e);
+        if (state.membatalkan) break;
+      }
+      renderTugas();
+    }
+  } catch (e) {
+    tampilErrorTeks(e.message || String(e));
+  } finally {
+    $("btnGenerateTeks").disabled = false; $("btnBatalTeks").disabled = true;
+    renderTugas();
+  }
+}
+
+/* ---------- wiring ---------- */
+muatPengaturan();
+renderTugas(); renderRiwayat();
+$("modeKoneksi").onchange = () => { perbaruiBlokMode(); simpanPengaturan(); };
+$("btnSimpanPengaturan").onclick = () => { simpanPengaturan(); $("statusKoneksi").textContent = "Pengaturan disimpan di browser ini."; };
+$("btnCekKesehatan").onclick = async () => {
+  simpanPengaturan();
+  $("statusKoneksi").textContent = "Mengecek…";
+  try {
+    const h = await cekKesehatan();
+    $("statusKoneksi").textContent = "Terhubung ✓ — " + JSON.stringify(h);
+  } catch (e) { $("statusKoneksi").textContent = "Gagal: " + e.message; }
+};
+$("zonaDrop").onclick = () => $("inputFile").click();
+$("zonaDrop").onkeydown = e => { if (e.key === "Enter" || e.key === " ") $("inputFile").click(); };
+$("inputFile").onchange = e => setFile(e.target.files[0]);
+["dragover", "dragenter"].forEach(ev => $("zonaDrop").addEventListener(ev, e => { e.preventDefault(); $("zonaDrop").classList.add("aktif"); }));
+["dragleave", "drop"].forEach(ev => $("zonaDrop").addEventListener(ev, e => { e.preventDefault(); $("zonaDrop").classList.remove("aktif"); }));
+$("zonaDrop").addEventListener("drop", e => setFile(e.dataTransfer.files[0]));
+$("mulai").oninput = perbaruiLabelPotong;
+$("durasiPotong").oninput = perbaruiLabelPotong;
+$("presetInstrumen").onchange = e => { $("prompt").value = e.target.value; };
+$("vokal").onchange = e => {
+  if (e.target.value === "instrumental") { $("lirik").value = "[Instrumental]"; }
+  else if ($("lirik").value.trim() === "[Instrumental]") { $("lirik").value = ""; $("lirik").focus(); }
+};
+$("strength").oninput = e => $("nilaiStrength").textContent = e.target.value;
+$("guidance").oninput = e => $("nilaiGuidance").textContent = e.target.value;
+$("steps").oninput = e => $("nilaiSteps").textContent = e.target.value;
+$("shift").oninput = e => $("nilaiShift").textContent = parseFloat(e.target.value).toFixed(1);
+$("coverNoise").oninput = e => $("nilaiCoverNoise").textContent = parseFloat(e.target.value).toFixed(2);
+$("btnAcakSeed").onclick = () => { $("seed").value = Math.floor(Math.random() * 100000); };
+$("btnPratinjauPotong").onclick = async () => {
+  if (!state.bufferAudio) { tampilError("Pilih file audio dulu."); return; }
+  const hasil = await renderPotongan();
+  $("pratinjauPotong").src = URL.createObjectURL(wavDariBuffer(hasil));
+  $("pratinjauPotong").style.display = "block";
+  $("pratinjauPotong").play();
+};
+$("btnGenerate").onclick = async () => {
+  if (!state.bufferAudio) { tampilError("Pilih file audio dulu."); return; }
+  if (!$("prompt").value.trim()) { tampilError("Prompt gaya wajib diisi."); return; }
+  simpanPengaturan();
+  tampilError("");
+  await jalankanAntrean();
+};
+$("btnBatal").onclick = async () => {
+  state.membatalkan = true;
+  const aktif = state.antrean.find(t => t.jobId && (t.status === "IN_PROGRESS" || t.status === "IN_QUEUE"));
+  if (aktif && aktif.jobId) {
+    try { await panggilWorker("/cancel/" + encodeURIComponent(aktif.jobId), "POST", {}); } catch (e) { /* abaikan */ }
+  }
+};
+$("btnHapusRiwayat").onclick = () => {
+  state.riwayat = []; localStorage.removeItem("acestep_v2_riwayat"); renderRiwayat();
+};
+/* ---------- mode teks: wiring ---------- */
+$("tabCover").onclick = () => setMode("cover");
+$("tabTeks").onclick = () => setMode("teks");
+$("presetTeks").onchange = e => { $("promptTeks").value = e.target.value; };
+$("vokalTeks").onchange = e => {
+  if (e.target.value === "instrumental") { $("lirikTeks").value = "[Instrumental]"; }
+  else if ($("lirikTeks").value.trim() === "[Instrumental]") { $("lirikTeks").value = ""; $("lirikTeks").focus(); }
+};
+$("durasiTeks").oninput = e => $("nilaiDurasiTeks").textContent = e.target.value;
+$("guidanceTeks").oninput = e => $("nilaiGuidanceTeks").textContent = e.target.value;
+$("stepsTeks").oninput = e => $("nilaiStepsTeks").textContent = e.target.value;
+$("shiftTeks").oninput = e => $("nilaiShiftTeks").textContent = parseFloat(e.target.value).toFixed(1);
+$("btnAcakSeedTeks").onclick = () => { $("seedTeks").value = Math.floor(Math.random() * 100000); };
+$("btnGenerateTeks").onclick = async () => {
+  if (!$("promptTeks").value.trim()) { tampilErrorTeks("Prompt gaya wajib diisi."); return; }
+  simpanPengaturan();
+  tampilErrorTeks("");
+  await jalankanAntreanTeks();
+};
+$("btnBatalTeks").onclick = async () => {
+  state.membatalkan = true;
+  const aktif = state.antrean.find(t => t.jobId && (t.status === "IN_PROGRESS" || t.status === "IN_QUEUE"));
+  if (aktif && aktif.jobId) {
+    try { await panggilWorker("/cancel/" + encodeURIComponent(aktif.jobId), "POST", {}); } catch (e) { /* abaikan */ }
+  }
+};
+</script>
+</body>
+</html>
