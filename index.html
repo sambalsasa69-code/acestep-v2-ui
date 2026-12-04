@@ -106,17 +106,20 @@
 
 <section id="secAudio">
   <h2>1. Audio sumber</h2>
-  <div id="zonaDrop" tabindex="0">Seret &amp; letakkan file audio di sini,<br>atau ketuk untuk memilih file (MP3/WAV/FLAC, maks ±10 MB)</div>
+  <div id="zonaDrop" tabindex="0">Seret &amp; letakkan file audio di sini,<br>atau ketuk untuk memilih file (MP3/WAV/FLAC, maks 50 MB — yang dikirim hanya potongan, maks 10 MB)</div>
   <input type="file" id="inputFile" accept="audio/*" hidden>
   <p class="kecil" id="infoFile">Belum ada file.</p>
   <audio id="pratinjauAsli" controls style="width:100%; display:none"></audio>
-  <label for="mulai">Potong — mulai (detik): <span class="nilai" id="nilaiMulai">0</span></label>
-  <input type="range" id="mulai" min="0" max="0" step="0.5" value="0">
-  <label for="durasiPotong">Potong — durasi (detik): <span class="nilai" id="nilaiDurasi">0</span></label>
-  <input type="range" id="durasiPotong" min="1" max="0" step="0.5" value="0">
+  <label for="mulai">Potong — mulai (detik)</label>
+  <div class="baris"><input type="range" id="mulai" min="0" max="0" step="0.5" value="0" style="flex:1"><input type="number" id="mulaiAngka" min="0" max="0" step="0.5" value="0" style="flex:0 0 84px" inputmode="decimal" aria-label="Mulai dalam detik"></div>
+  <label for="durasiPotong">Potong — durasi (detik)</label>
+  <div class="baris"><input type="range" id="durasiPotong" min="1" max="0" step="0.5" value="0" style="flex:1"><input type="number" id="durasiAngka" min="1" max="0" step="0.5" value="0" style="flex:0 0 84px" inputmode="decimal" aria-label="Durasi dalam detik"></div>
+  <p class="kecil" id="infoUkuranKirim">Pilih file audio dulu untuk melihat ukuran potongan.</p>
   <p class="kecil">Potongan di-render stereo 48 kHz dengan resampling bawaan browser
      (OfflineAudioContext) — bukan mono, bukan nearest-neighbor. Durasi output cover
-     mengikuti durasi audio sumber. Bila tanpa potongan, file asli dikirim apa adanya.</p>
+     mengikuti durasi audio sumber. Bila tanpa potongan, file asli dikirim apa adanya.
+     Potongan dikirim sebagai MP3 192 kbps (±0,7 MB per 30 detik) bila encoder termuat;
+     bila tidak, sebagai WAV (±5,8 MB per 30 detik).</p>
   <div class="baris">
     <button id="btnPratinjauPotong" class="sekunder">▶ Pratinjau potongan</button>
   </div>
@@ -328,11 +331,13 @@
   </div>
 </section>
 
-<p class="logo">ACE-Step 1.5 Worker V2 · handler 2.1.1 · model default acestep-v15-sft ·
+<p class="logo">ACE-Step 1.5 Worker V2 · handler 2.1.1 · UI 2.3 · model default acestep-v15-sft ·
    Durasi cover mengikuti audio sumber · Text2music: durasi 10–600 dtk, thinking LM 1.7B bila ter-bake ·
-   Negative prompt belum didukung DiT 1.5 · Mode Langsung: kunci hanya di browser ini.</p>
+   Negative prompt belum didukung DiT 1.5 · Mode Langsung: kunci hanya di browser ini ·
+   Potongan dikirim sebagai MP3 192 kbps (batas kirim 10 MB).</p>
 </main>
 
+<script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
 <script>
 "use strict";
 /* UI V2 — dua mode koneksi:
@@ -391,8 +396,8 @@ function formatDetik(d) { return d >= 60 ? (d / 60).toFixed(1) + " mnt" : Math.r
 /* ---------- file & potong (stereo, resampling browser) ---------- */
 async function setFile(file) {
   if (!file) return;
-  if (file.size > 10 * 1024 * 1024) {
-    tampilError("File lebih dari 10 MB. Potong lebih pendek atau kompres ke MP3 dulu.");
+  if (file.size > 50 * 1024 * 1024) {
+    tampilError("File lebih dari 50 MB — terlalu besar untuk dipotong di browser. Kompres ke MP3 dulu.");
     return;
   }
   tampilError("");
@@ -408,16 +413,62 @@ async function setFile(file) {
     $("pratinjauAsli").style.display = "block";
     $("mulai").max = Math.max(0, Math.floor(state.durasiAsli - 1));
     $("mulai").value = 0;
+    $("mulaiAngka").max = $("mulai").max;
+    $("mulaiAngka").value = 0;
     $("durasiPotong").max = Math.ceil(state.durasiAsli);
     $("durasiPotong").value = Math.min(30, Math.ceil(state.durasiAsli));
+    $("durasiAngka").max = $("durasiPotong").max;
+    $("durasiAngka").value = $("durasiPotong").value;
     perbaruiLabelPotong();
   } catch (e) {
     tampilError("File audio tidak bisa dibaca browser: " + e.message);
   } finally { ctx.close(); }
 }
+function formatMB(b) { return (b / (1024 * 1024)).toFixed(1) + " MB"; }
+function perkiraanUkuranKirim() {
+  // Perkiraan ukuran yang akan dikirim saat Generate, berdasarkan potongan saat ini.
+  if (!state.bufferAudio || !state.fileAsli) return null;
+  const mulai = parseFloat($("mulai").value) || 0;
+  const dur = Math.min(parseFloat($("durasiPotong").value) || state.durasiAsli,
+                       Math.max(0, state.durasiAsli - mulai));
+  const penuh = mulai === 0 && dur >= state.durasiAsli - 0.6;
+  if (penuh) return { teks: "Dikirim apa adanya: " + state.fileAsli.name + " (" + formatMB(state.fileAsli.size) + ").",
+                      mb: state.fileAsli.size / 1048576 };
+  const mbMp3 = dur * 192 / 8 / 1024;              // MP3 192 kbps
+  const mbWav = dur * 48000 * 2 * 2 / 1048576;     // WAV stereo 48 kHz 16-bit
+  const pakaiMp3 = Boolean(window.lamejs);
+  return { teks: "Potongan " + dur + " dtk → dikirim sebagai " +
+           (pakaiMp3 ? "MP3 ±" + mbMp3.toFixed(1) + " MB" : "WAV ±" + mbWav.toFixed(1) + " MB (encoder MP3 tidak termuat)") +
+           " — batas 10 MB.",
+           mb: pakaiMp3 ? mbMp3 : mbWav };
+}
 function perbaruiLabelPotong() {
-  $("nilaiMulai").textContent = $("mulai").value;
-  $("nilaiDurasi").textContent = $("durasiPotong").value;
+  $("mulaiAngka").value = $("mulai").value;
+  $("durasiAngka").value = $("durasiPotong").value;
+  const info = perkiraanUkuranKirim();
+  if (info) $("infoUkuranKirim").textContent = info.teks + (info.mb > 10 ? " TERLALU BESAR — pendekkan durasi." : " Aman.");
+}
+function mp3DariBuffer(buf) {
+  // Encode AudioBuffer stereo -> MP3 192 kbps (lamejs via CDN). Null bila lamejs tak termuat.
+  if (!window.lamejs) return null;
+  const enc = new lamejs.Mp3Encoder(2, buf.sampleRate, 192);
+  const n = buf.length, k0 = buf.getChannelData(0),
+        k1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : k0;
+  const potong = [];
+  const BLOK = 1152;
+  for (let i = 0; i < n; i += BLOK) {
+    const m = Math.min(BLOK, n - i);
+    const l = new Int16Array(m), r = new Int16Array(m);
+    for (let j = 0; j < m; j++) {
+      l[j] = Math.max(-1, Math.min(1, k0[i + j])) * 32767;
+      r[j] = Math.max(-1, Math.min(1, k1[i + j])) * 32767;
+    }
+    const data = enc.encodeBuffer(l, r);
+    if (data.length) potong.push(new Int8Array(data));
+  }
+  const akhir = enc.flush();
+  if (akhir.length) potong.push(new Int8Array(akhir));
+  return new Blob(potong, { type: "audio/mpeg" });
 }
 async function renderPotongan() {
   // OfflineAudioContext stereo 48 kHz — resampling dilakukan browser, bukan nearest-neighbor.
@@ -456,6 +507,10 @@ async function siapkanAudioKirim() {
   const potongPenuh = mulai === 0 && dur >= state.durasiAsli - 0.6;
   if (potongPenuh) return { blob: state.fileAsli, durasi: state.durasiAsli };
   const hasil = await renderPotongan();
+  // Potongan dikirim sebagai MP3 192 kbps agar tidak melebihi batas kirim 10 MB
+  // (WAV stereo 48 kHz = ±5,8 MB per 30 detik). Bila encoder tak termuat, pakai WAV.
+  const mp3 = mp3DariBuffer(hasil);
+  if (mp3) return { blob: mp3, durasi: hasil.duration };
   return { blob: wavDariBuffer(hasil), durasi: hasil.duration };
 }
 function blobKeBase64(blob) {
@@ -776,6 +831,15 @@ $("inputFile").onchange = e => setFile(e.target.files[0]);
 $("zonaDrop").addEventListener("drop", e => setFile(e.dataTransfer.files[0]));
 $("mulai").oninput = perbaruiLabelPotong;
 $("durasiPotong").oninput = perbaruiLabelPotong;
+$("mulaiAngka").oninput = e => {
+  const v = Math.max(0, Math.min(parseFloat($("mulai").max) || 0, parseFloat(e.target.value) || 0));
+  $("mulai").value = v; e.target.value = v; perbaruiLabelPotong();
+};
+$("durasiAngka").oninput = e => {
+  const v = Math.max(1, Math.min(parseFloat($("durasiPotong").max) || 1, parseFloat(e.target.value) || 1));
+  $("durasiPotong").value = v; e.target.value = v; perbaruiLabelPotong();
+};
+perbaruiLabelPotong();
 $("presetInstrumen").onchange = e => { $("prompt").value = e.target.value; };
 $("vokal").onchange = e => {
   if (e.target.value === "instrumental") { $("lirik").value = "[Instrumental]"; }
